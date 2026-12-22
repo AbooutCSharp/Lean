@@ -101,7 +101,6 @@ namespace QuantConnect.Brokerages
                 return false;
             }
 
-            message = null;
             if (security.Type != SecurityType.Crypto)
             {
                 message = new BrokerageMessageEvent(BrokerageMessageType.Warning, "NotSupported",
@@ -114,6 +113,14 @@ namespace QuantConnect.Brokerages
             {
                 message = new BrokerageMessageEvent(BrokerageMessageType.Warning, "NotSupported",
                     Messages.DefaultBrokerageModel.UnsupportedOrderType(this, order, _supportedOrderTypes));
+
+                return false;
+            }
+
+            if (order.Properties is KrakenOrderProperties { ConditionalOrder: MarketOrder })
+            {
+                message = new BrokerageMessageEvent(BrokerageMessageType.Warning, "NotSupported",
+                    Messages.KrakenBrokerageModel.UnsupportedConditionalMarketOrder);
 
                 return false;
             }

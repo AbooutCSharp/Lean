@@ -122,6 +122,16 @@ namespace QuantConnect.Brokerages
         /// </summary>
         public void Close()
         {
+            // Cancel before taking _locker so a stalled ConnectAsync inside HandleConnection unblocks and releases _locker
+            try
+            {
+                Volatile.Read(ref _cts)?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            ClientWebSocket client;
             lock (_locker)
             {
                 try
@@ -147,9 +157,11 @@ namespace QuantConnect.Brokerages
                 }
 
                 _cts = null;
+                client = _client;
             }
 
-            if (_client != null)
+            // a concurrent Connect() can replace '_client' once '_locker' is released, so check the client this call closed
+            if (client != null)
             {
                 OnClose(new WebSocketCloseData(0, string.Empty, true));
             }
@@ -212,7 +224,7 @@ namespace QuantConnect.Brokerages
         /// </summary>
         protected virtual void OnClose(WebSocketCloseData e)
         {
-            Log.Trace($"WebSocketClientWrapper.OnClose(): Connection closed (IsOpen:{IsOpen}, State:{_client.State}): {_url}");
+            Log.Trace($"WebSocketClientWrapper.OnClose(): Connection closed (IsOpen:{IsOpen}, State:{_client?.State}): {_url}");
             Closed?.Invoke(this, e);
         }
 
@@ -223,6 +235,7 @@ namespace QuantConnect.Brokerages
             const int maximumWaitTimeOnError = 120 * 1000;
             const int minimumWaitTimeOnError = 2 * 1000;
             var waitTimeOnError = minimumWaitTimeOnError;
+            ClientWebSocket client = null;
             while (_cts is { IsCancellationRequested: false })
             {
                 Log.Trace($"WebSocketClientWrapper.HandleConnection({_url}): Connecting...");
@@ -233,7 +246,7 @@ namespace QuantConnect.Brokerages
                         lock (_locker)
                         {
                             _client.DisposeSafely();
-                            _client = new ClientWebSocket();
+                            _client = client = new ClientWebSocket();
                             if (_sessionToken != null)
                             {
                                 _client.Options.SetRequestHeader("x-session-token", _sessionToken);
@@ -280,6 +293,10 @@ namespace QuantConnect.Brokerages
                     }
                 }
             }
+
+            // Close() cancels the receive, which aborts the connection, but a cancellation that lands before the first receive,
+            // while the Open handlers run, leaves the connection open after Close() returns
+            client?.Abort();
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

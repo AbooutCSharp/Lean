@@ -106,6 +106,11 @@ namespace QuantConnect.Packets
         public string Version { get; set; }
 
         /// <summary>
+        /// The environment this job was deployed from
+        /// </summary>
+        public string Environment { get; set; }
+
+        /// <summary>
         /// An algorithm packet which has already been run and is being redelivered on this node.
         /// In this event we don't want to relaunch the task as it may result in unexpected behaviour for user.
         /// </summary>
@@ -117,7 +122,7 @@ namespace QuantConnect.Packets
         public byte[] Algorithm { get; set; } = Array.Empty<byte>();
 
         /// <summary>
-        /// Request source - Web IDE or API - for controling result handler behaviour
+        /// Request source - Web IDE or API - for controlling result handler behaviour
         /// </summary>
         public string RequestSource { get; set; } = "WebIDE";
 

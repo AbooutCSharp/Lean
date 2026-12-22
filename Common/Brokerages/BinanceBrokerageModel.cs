@@ -19,6 +19,7 @@ using QuantConnect.Orders;
 using QuantConnect.Benchmarks;
 using QuantConnect.Securities;
 using QuantConnect.Orders.Fees;
+using QuantConnect.Orders.TimeInForces;
 using System.Collections.Generic;
 
 namespace QuantConnect.Brokerages
@@ -172,8 +173,6 @@ namespace QuantConnect.Brokerages
         /// <returns>True if the brokerage could process the order, false otherwise</returns>
         public override bool CanSubmitOrder(Security security, Order order, out BrokerageMessageEvent message)
         {
-            message = null;
-
             // Binance API provides minimum order size in quote currency
             // and hence we have to check current order size using available price and order quantity
             var quantityIsValid = true;
@@ -242,6 +241,14 @@ namespace QuantConnect.Brokerages
             {
                 message = new BrokerageMessageEvent(BrokerageMessageType.Warning, "NotSupported",
                     Messages.DefaultBrokerageModel.UnsupportedSecurityType(this, security));
+
+                return false;
+            }
+
+            if (order.TimeInForce is not GoodTilCanceledTimeInForce)
+            {
+                message = new BrokerageMessageEvent(BrokerageMessageType.Warning, "NotSupported",
+                    Messages.DefaultBrokerageModel.UnsupportedTimeInForce(this, order));
 
                 return false;
             }

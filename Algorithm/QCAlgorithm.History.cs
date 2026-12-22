@@ -804,6 +804,7 @@ namespace QuantConnect.Algorithm
         public BaseData GetLastKnownPrice(Symbol symbol)
         {
             return GetLastKnownPrices(symbol)
+                .Where(data => data.DataType != MarketDataType.Auxiliary && (data as Tick)?.TickType != TickType.OpenInterest)
                 // since we are returning a single data point let's respect order
                 .OrderByDescending(data => GetTickTypeOrder(data.Symbol.SecurityType, LeanData.GetCommonTickTypeForCommonDataTypes(data.GetType(), data.Symbol.SecurityType)))
                 .LastOrDefault();
@@ -813,7 +814,6 @@ namespace QuantConnect.Algorithm
             int attempts = 0, IEnumerable<HistoryRequest> failedRequests = null)
         {
             IEnumerable<HistoryRequest> historyRequests;
-            var isRetry = failedRequests != null;
 
             symbols = symbols?.Where(x => !x.IsCanonical() || x.SecurityType == SecurityType.Future);
 
@@ -1021,7 +1021,7 @@ namespace QuantConnect.Algorithm
         private IEnumerable<Slice> History(IEnumerable<HistoryRequest> requests, DateTimeZone timeZone)
         {
             // filter out any universe securities that may have made it this far
-            var filteredRequests = GetFilterestRequests(requests).ToList();
+            var filteredRequests = GetFilteredRequests(requests).ToList();
 
             _largeHistoryRequestDiagnostics.WarnOnLargeHistoryRequests(filteredRequests, Debug);
 
@@ -1039,7 +1039,7 @@ namespace QuantConnect.Algorithm
             return history;
         }
 
-        private IEnumerable<HistoryRequest> GetFilterestRequests(IEnumerable<HistoryRequest> requests)
+        private IEnumerable<HistoryRequest> GetFilteredRequests(IEnumerable<HistoryRequest> requests)
         {
             var sentMessage = false;
             foreach (var request in requests.Where(hr => HistoryRequestValid(hr.Symbol)))

@@ -17,6 +17,7 @@ using System;
 using NodaTime;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Python.Runtime;
 using NUnit.Framework;
 using QuantConnect.Data;
@@ -25,6 +26,7 @@ using QuantConnect.Python;
 using System.Globalization;
 using QuantConnect.Packets;
 using QuantConnect.Algorithm;
+using QuantConnect.Brokerages;
 using QuantConnect.Securities;
 using QuantConnect.Interfaces;
 using QuantConnect.Data.Market;
@@ -42,15 +44,15 @@ using QuantConnect.Configuration;
 
 namespace QuantConnect.Tests.Algorithm
 {
-    [TestFixture, Parallelizable(ParallelScope.Fixtures)]
+    [TestFixture, Parallelizable(ParallelScope.Fixtures), FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
     public class AlgorithmHistoryTests
     {
         private QCAlgorithm _algorithm;
         private TestHistoryProvider _testHistoryProvider;
-        private IDataProvider _dataProvider;
-        private IMapFileProvider _mapFileProvider;
-        private IDataCacheProvider _cacheProvider;
-        private IFactorFileProvider _factorFileProvider;
+        private static IDataProvider _dataProvider;
+        private static IMapFileProvider _mapFileProvider;
+        private static IDataCacheProvider _cacheProvider;
+        private static IFactorFileProvider _factorFileProvider;
 
         [SetUp]
         public void Setup()
@@ -61,7 +63,7 @@ namespace QuantConnect.Tests.Algorithm
         }
 
         [OneTimeSetUp]
-        public void OneTimeSetUp()
+        public static void OneTimeSetUp()
         {
             _dataProvider = TestGlobals.DataProvider;
             _mapFileProvider = TestGlobals.MapFileProvider;
@@ -83,7 +85,7 @@ namespace QuantConnect.Tests.Algorithm
             _algorithm.History(symbol, 5, Resolution.Daily, dataMappingMode: DataMappingMode.OpenInterest).ToList();
             _algorithm.History(symbol, _algorithm.Time.AddDays(-5), _algorithm.Time, Resolution.Daily, dataMappingMode: DataMappingMode.OpenInterest).ToList();
 
-            var requests = _testHistoryProvider.HistryRequests.Where(x => x.Symbol == symbol).ToList();
+            var requests = _testHistoryProvider.HistoryRequests.Where(x => x.Symbol == symbol).ToList();
             Assert.Greater(requests.Count, 0);
             // the market default is used, not the added future's mode
             Assert.That(requests.Select(x => x.DataMappingMode), Has.All.EqualTo(DataMappingMode.LastTradingDay));
@@ -98,7 +100,7 @@ namespace QuantConnect.Tests.Algorithm
 
             _algorithm.History(symbol, 5, Resolution.Daily).ToList();
 
-            var requests = _testHistoryProvider.HistryRequests.Where(x => x.Symbol == symbol).ToList();
+            var requests = _testHistoryProvider.HistoryRequests.Where(x => x.Symbol == symbol).ToList();
             Assert.Greater(requests.Count, 0);
             Assert.That(requests.Select(x => x.DataMappingMode), Has.All.EqualTo(DataMappingMode.LastTradingDay));
             Assert.That(_algorithm.DebugMessages.Single(x => x.Contains("data mapping mode is not available")),
@@ -112,7 +114,7 @@ namespace QuantConnect.Tests.Algorithm
 
             _algorithm.History(symbol, 5, Resolution.Daily, dataMappingMode: DataMappingMode.FirstDayMonth).ToList();
 
-            var requests = _testHistoryProvider.HistryRequests.Where(x => x.Symbol == symbol).ToList();
+            var requests = _testHistoryProvider.HistoryRequests.Where(x => x.Symbol == symbol).ToList();
             Assert.Greater(requests.Count, 0);
             Assert.That(requests.Select(x => x.DataMappingMode), Has.All.EqualTo(DataMappingMode.FirstDayMonth));
             Assert.IsFalse(_algorithm.DebugMessages.Any(x => x.Contains("data mapping mode is not available")));
@@ -127,8 +129,8 @@ namespace QuantConnect.Tests.Algorithm
             _algorithm.History(contract, 5, Resolution.Daily, dataMappingMode: DataMappingMode.OpenInterest).ToList();
             _algorithm.History<FutureUniverse>(symbol, 5, Resolution.Daily, dataMappingMode: DataMappingMode.OpenInterest).ToList();
 
-            var contractRequests = _testHistoryProvider.HistryRequests.Where(x => x.Symbol == contract).ToList();
-            var chainRequests = _testHistoryProvider.HistryRequests.Where(x => x.DataType == typeof(FutureUniverse)).ToList();
+            var contractRequests = _testHistoryProvider.HistoryRequests.Where(x => x.Symbol == contract).ToList();
+            var chainRequests = _testHistoryProvider.HistoryRequests.Where(x => x.DataType == typeof(FutureUniverse)).ToList();
             Assert.Greater(contractRequests.Count, 0);
             Assert.Greater(chainRequests.Count, 0);
             Assert.That(contractRequests.Concat(chainRequests).Select(x => x.DataMappingMode), Has.All.EqualTo(DataMappingMode.OpenInterest));
@@ -616,14 +618,14 @@ def getTickHistory(algorithm, symbol, start, end):
             }
 
             var expectedCount = resolution == Resolution.Hour || resolution == Resolution.Daily ? 1 : 2;
-            Assert.AreEqual(expectedCount, _testHistoryProvider.HistryRequests.Count);
-            Assert.AreEqual(symbol, _testHistoryProvider.HistryRequests.First().Symbol);
-            Assert.AreEqual(resolution, _testHistoryProvider.HistryRequests.First().Resolution);
-            Assert.IsFalse(_testHistoryProvider.HistryRequests.First().IncludeExtendedMarketHours);
-            Assert.IsFalse(_testHistoryProvider.HistryRequests.First().IsCustomData);
-            Assert.AreEqual(fillForwardResolution, _testHistoryProvider.HistryRequests.First().FillForwardResolution);
-            Assert.AreEqual(DataNormalizationMode.Adjusted, _testHistoryProvider.HistryRequests.First().DataNormalizationMode);
-            Assert.AreEqual(expectedCount == 1 ? TickType.Trade : TickType.Quote, _testHistoryProvider.HistryRequests.First().TickType);
+            Assert.AreEqual(expectedCount, _testHistoryProvider.HistoryRequests.Count);
+            Assert.AreEqual(symbol, _testHistoryProvider.HistoryRequests.First().Symbol);
+            Assert.AreEqual(resolution, _testHistoryProvider.HistoryRequests.First().Resolution);
+            Assert.IsFalse(_testHistoryProvider.HistoryRequests.First().IncludeExtendedMarketHours);
+            Assert.IsFalse(_testHistoryProvider.HistoryRequests.First().IsCustomData);
+            Assert.AreEqual(fillForwardResolution, _testHistoryProvider.HistoryRequests.First().FillForwardResolution);
+            Assert.AreEqual(DataNormalizationMode.Adjusted, _testHistoryProvider.HistoryRequests.First().DataNormalizationMode);
+            Assert.AreEqual(expectedCount == 1 ? TickType.Trade : TickType.Quote, _testHistoryProvider.HistoryRequests.First().TickType);
         }
 
         private static IEnumerable<TestCaseData> BarCountHistoryRequestTestCases
@@ -733,8 +735,8 @@ def getTickHistory(algorithm, symbol, start, end):
             if (symbol.SecurityType == SecurityType.Equity)
             {
                 var expectedCount = resolution == Resolution.Hour || resolution == Resolution.Daily ? 1 : 2;
-                Assert.AreEqual(expectedCount, _testHistoryProvider.HistryRequests.Count);
-                var request = _testHistoryProvider.HistryRequests.First();
+                Assert.AreEqual(expectedCount, _testHistoryProvider.HistoryRequests.Count);
+                var request = _testHistoryProvider.HistoryRequests.First();
                 Assert.AreEqual(symbol, request.Symbol);
                 Assert.AreEqual(resolution, request.Resolution);
                 Assert.IsFalse(request.IncludeExtendedMarketHours);
@@ -746,8 +748,8 @@ def getTickHistory(algorithm, symbol, start, end):
             }
             else if (symbol.SecurityType == SecurityType.IndexOption)
             {
-                Assert.AreEqual(1, _testHistoryProvider.HistryRequests.Count);
-                var request = _testHistoryProvider.HistryRequests.Single();
+                Assert.AreEqual(1, _testHistoryProvider.HistoryRequests.Count);
+                var request = _testHistoryProvider.HistoryRequests.Single();
                 Assert.AreEqual(symbol, request.Symbol);
                 Assert.AreEqual(resolution ?? defaultResolution, request.Resolution);
                 Assert.AreEqual(typeof(OptionUniverse), request.DataType);
@@ -787,14 +789,14 @@ def getTickHistory(algorithm, symbol, start, end):
                 }
             }
 
-            Assert.AreEqual(2, _testHistoryProvider.HistryRequests.Count);
-            Assert.AreEqual(symbol, _testHistoryProvider.HistryRequests.First().Symbol);
-            Assert.AreEqual(Resolution.Tick, _testHistoryProvider.HistryRequests.First().Resolution);
-            Assert.IsFalse(_testHistoryProvider.HistryRequests.First().IncludeExtendedMarketHours);
-            Assert.IsFalse(_testHistoryProvider.HistryRequests.First().IsCustomData);
-            Assert.AreEqual(null, _testHistoryProvider.HistryRequests.First().FillForwardResolution);
-            Assert.AreEqual(DataNormalizationMode.Adjusted, _testHistoryProvider.HistryRequests.First().DataNormalizationMode);
-            Assert.AreEqual(TickType.Quote, _testHistoryProvider.HistryRequests.First().TickType);
+            Assert.AreEqual(2, _testHistoryProvider.HistoryRequests.Count);
+            Assert.AreEqual(symbol, _testHistoryProvider.HistoryRequests.First().Symbol);
+            Assert.AreEqual(Resolution.Tick, _testHistoryProvider.HistoryRequests.First().Resolution);
+            Assert.IsFalse(_testHistoryProvider.HistoryRequests.First().IncludeExtendedMarketHours);
+            Assert.IsFalse(_testHistoryProvider.HistoryRequests.First().IsCustomData);
+            Assert.AreEqual(null, _testHistoryProvider.HistoryRequests.First().FillForwardResolution);
+            Assert.AreEqual(DataNormalizationMode.Adjusted, _testHistoryProvider.HistoryRequests.First().DataNormalizationMode);
+            Assert.AreEqual(TickType.Quote, _testHistoryProvider.HistoryRequests.First().TickType);
         }
 
         [Test]
@@ -924,13 +926,17 @@ class Test(PythonData):
 
             var lastKnownPrices = algorithm.GetLastKnownPrices(symbol).ToList();
             Assert.AreEqual(1, lastKnownPrices.Count);
+            var lastKnownPrice = algorithm.GetLastKnownPrice(symbol);
+            Assert.IsNotNull(lastKnownPrice);
             if (language == Language.CSharp)
             {
                 Assert.AreEqual(1, lastKnownPrices.Count(data => data.GetType() == typeof(CustomData)));
+                Assert.AreEqual(typeof(CustomData), lastKnownPrice.GetType());
             }
             else
             {
                 Assert.AreEqual(1, lastKnownPrices.Count(data => data.GetType() == typeof(PythonData)));
+                Assert.AreEqual(typeof(PythonData), lastKnownPrice.GetType());
             }
         }
 
@@ -993,6 +999,122 @@ class Test(PythonData):
             Assert.AreEqual(1, lastKnownPrices.Count(data => data.GetType() == typeof(TradeBar)));
             Assert.AreEqual(1, lastKnownPrices.Count(data => data.GetType() == typeof(QuoteBar)));
             Assert.AreEqual(1, lastKnownPrices.Count(data => data.GetType() == typeof(OpenInterest)));
+        }
+
+        [Test]
+        public void GetLastKnownPriceCryptoFutureExcludesMarginInterestRate()
+        {
+            var algorithm = GetAlgorithm(new DateTime(2022, 12, 13, 12, 0, 0));
+            algorithm.SetBrokerageModel(BrokerageName.BinanceFutures, AccountType.Margin);
+
+            var cryptoFuture = algorithm.AddCryptoFuture("ADAUSDT", Resolution.Daily);
+
+            var lastKnownPrices = algorithm.GetLastKnownPrices(cryptoFuture).ToList();
+            Assert.AreEqual(3, lastKnownPrices.Count);
+            Assert.AreEqual(1, lastKnownPrices.Count(data => data.GetType() == typeof(TradeBar)));
+            Assert.AreEqual(1, lastKnownPrices.Count(data => data.GetType() == typeof(QuoteBar)));
+            var marginInterest = lastKnownPrices.OfType<MarginInterestRate>().Single();
+            Assert.AreEqual(0.0001m, marginInterest.InterestRate);
+            Assert.AreEqual(0.0001m, marginInterest.Value);
+
+            var lastKnownPrice = algorithm.GetLastKnownPrice(cryptoFuture);
+            Assert.IsInstanceOf<TradeBar>(lastKnownPrice);
+            Assert.AreEqual(0.3067m, lastKnownPrice.Price);
+        }
+
+        [TestCase("0.0001", 0.0001)]
+        [TestCase("-0.0005", -0.0005)]
+        public void GetLastKnownPriceCryptoFutureReturnsNullWhenOnlyMarginInterestRateAvailable(string rateCsv, decimal expectedRate)
+        {
+            var timeUtc = new DateTime(2022, 12, 13, 12, 0, 0);
+            _algorithm.SetDateTime(timeUtc);
+            _algorithm.SetBrokerageModel(BrokerageName.BinanceFutures, AccountType.Margin);
+
+            var cryptoFuture = _algorithm.AddCryptoFuture("ADAUSDT", Resolution.Daily);
+            var config = new SubscriptionDataConfig(
+                typeof(MarginInterestRate),
+                cryptoFuture.Symbol,
+                Resolution.Daily,
+                TimeZones.Utc,
+                TimeZones.Utc,
+                false,
+                false,
+                false,
+                tickType: TickType.Quote);
+
+            using var stream = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes($"20221213 00:00:00,{rateCsv}")));
+            var marginInterest = (MarginInterestRate)new MarginInterestRate().Reader(config, stream, timeUtc.Date, isLiveMode: true);
+            Assert.AreEqual(expectedRate, marginInterest.InterestRate);
+            Assert.AreEqual(expectedRate, marginInterest.Value);
+
+            _testHistoryProvider.Slices = new[]
+            {
+                new Slice(marginInterest.Time, new BaseData[] { marginInterest }, marginInterest.Time)
+            }.ToList();
+
+            var lastKnownPrices = _algorithm.GetLastKnownPrices(cryptoFuture).ToList();
+            Assert.AreEqual(1, lastKnownPrices.Count);
+            Assert.IsInstanceOf<MarginInterestRate>(lastKnownPrices[0]);
+
+            Assert.IsNull(_algorithm.GetLastKnownPrice(cryptoFuture));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void GetLastKnownPriceOptionExcludesOpenInterest(bool useOpenInterestSubclass)
+        {
+            var timeUtc = new DateTime(2026, 12, 18, 15, 0, 0);
+            var yesterdayUtc = timeUtc.AddDays(-1);
+            _algorithm.SetDateTime(timeUtc);
+
+            var optionSymbol = Symbol.CreateOption("AAPL", Market.USA, OptionStyle.American, OptionRight.Call, 250m, new DateTime(2050, 1, 21));
+            var option = _algorithm.AddOptionContract(optionSymbol, Resolution.Minute);
+
+            Tick openInterest = useOpenInterestSubclass
+                ? new OpenInterest(yesterdayUtc, optionSymbol, 12345m)
+                : new Tick(yesterdayUtc, optionSymbol, 12345m);
+            Assert.AreEqual(TickType.OpenInterest, openInterest.TickType);
+
+            _testHistoryProvider.Slices =
+            [
+                new Slice(yesterdayUtc, new BaseData[] { openInterest }, yesterdayUtc)
+            ];
+
+            var lastKnownPrices = _algorithm.GetLastKnownPrices(option).ToList();
+            Assert.AreEqual(1, lastKnownPrices.Count);
+            Assert.AreSame(openInterest, lastKnownPrices[0]);
+            Assert.IsNull(_algorithm.GetLastKnownPrice(option));
+            Assert.IsNull(_algorithm.GetLastKnownPrice(optionSymbol));
+
+            var tradeBar = new TradeBar(yesterdayUtc, optionSymbol, 3m, 3m, 3m, 3m, 10m);
+            _testHistoryProvider.Slices =
+            [
+                new Slice(yesterdayUtc, new BaseData[] { tradeBar, openInterest }, yesterdayUtc)
+            ];
+
+            lastKnownPrices = _algorithm.GetLastKnownPrices(option).ToList();
+            Assert.AreEqual(2, lastKnownPrices.Count);
+            Assert.IsTrue(lastKnownPrices.Contains(openInterest));
+            Assert.IsTrue(lastKnownPrices.Contains(tradeBar));
+
+            var lastKnownPrice = _algorithm.GetLastKnownPrice(option);
+            Assert.IsInstanceOf<TradeBar>(lastKnownPrice);
+            Assert.AreEqual(3m, lastKnownPrice.Price);
+            Assert.AreSame(lastKnownPrice, _algorithm.GetLastKnownPrice(optionSymbol));
+
+            var quoteBar = new QuoteBar(yesterdayUtc, optionSymbol, new Bar(3.5m, 3.5m, 3.5m, 3.5m), 10m, new Bar(4.5m, 4.5m, 4.5m, 4.5m), 10m);
+            _testHistoryProvider.Slices =
+            [
+                new Slice(yesterdayUtc, new BaseData[] { tradeBar, quoteBar, openInterest }, yesterdayUtc)
+            ];
+
+            lastKnownPrices = _algorithm.GetLastKnownPrices(option).ToList();
+            Assert.AreEqual(3, lastKnownPrices.Count);
+            Assert.IsTrue(lastKnownPrices.Contains(openInterest));
+
+            lastKnownPrice = _algorithm.GetLastKnownPrice(option);
+            Assert.IsInstanceOf<QuoteBar>(lastKnownPrice);
+            Assert.AreEqual(4m, lastKnownPrice.Price);
         }
 
         [TestCase(Language.CSharp)]
@@ -1628,7 +1750,7 @@ def getTimeSpanHistory(algorithm: QCAlgorithm, symbol: Union[Symbol, List[Symbol
                 }
             }
 
-            Assert.That(_testHistoryProvider.HistryRequests, Has.All.Property("IsCustomData").True);
+            Assert.That(_testHistoryProvider.HistoryRequests, Has.All.Property("IsCustomData").True);
         }
 
         [Test]
@@ -1687,7 +1809,7 @@ def getTimeSpanHistory(algorithm: QCAlgorithm, symbol: Union[Symbol, List[Symbol
                 }
             }
 
-            Assert.That(_testHistoryProvider.HistryRequests, Has.All.Property("IsCustomData").True);
+            Assert.That(_testHistoryProvider.HistoryRequests, Has.All.Property("IsCustomData").True);
         }
 
         [Test]
@@ -1960,6 +2082,7 @@ def getOpenInterestHistory(algorithm, symbol, start, end):
             }
         }
 
+        [Parallelizable(ParallelScope.All)]
         // C#
         [TestCase(Language.CSharp, Resolution.Second, true, 23400, 23400, 23400)]
         [TestCase(Language.CSharp, Resolution.Second, false, 23400, 22884, 16093)]
@@ -1973,7 +2096,7 @@ def getOpenInterestHistory(algorithm, symbol, start, end):
         public void HistoryRequestWithFillForward(Language language, Resolution resolution, bool fillForward, int periods,
             int expectedHistoryCount, int expectedTradeBarOnlyHistoryCount)
         {
-            // Theres data only for 2013-10-07 to 2013-10-11 for SPY. Data should be fill forwarded till the 15th.
+            // There's data only for 2013-10-07 to 2013-10-11 for SPY. Data should be fill forwarded till the 15th.
             var start = new DateTime(2013, 10, 11);
             var end = resolution == Resolution.Minute ? new DateTime(2013, 10, 15) : new DateTime(2013, 10, 12);
             var timeSpan = end - start;
@@ -2342,6 +2465,7 @@ tradeBar = TradeBar
             }
         }
 
+        [Parallelizable(ParallelScope.All)]
         // C#
         [TestCase(Language.CSharp, true, 4023, 800)] // 4023, 800
         [TestCase(Language.CSharp, false, 2056, 437)] // 2056, 437
@@ -2523,6 +2647,7 @@ tick = Tick
             }
         }
 
+        [Parallelizable(ParallelScope.All)]
         // C#
         [TestCase(Language.CSharp, Resolution.Daily, 51)]
         [TestCase(Language.CSharp, Resolution.Hour, 400)]
@@ -3024,6 +3149,7 @@ tradeBar = TradeBar
             }
         }
 
+        [Parallelizable(ParallelScope.All)]
         // C#
         [TestCase(Language.CSharp, Resolution.Daily, 61)]
         [TestCase(Language.CSharp, Resolution.Hour, 477)]
@@ -3032,7 +3158,7 @@ tradeBar = TradeBar
         [TestCase(Language.Python, Resolution.Daily, 61)]
         [TestCase(Language.Python, Resolution.Hour, 477)]
         [TestCase(Language.Python, Resolution.Minute, 26670)]
-        public void HistoryRequestWithContracDepthOffsets(Language language, Resolution resolution, int expectedHistoryCount)
+        public void HistoryRequestWithContractDepthOffsets(Language language, Resolution resolution, int expectedHistoryCount)
         {
             var start = new DateTime(2013, 10, 07);
             var end = new DateTime(2014, 1, 1);
@@ -3339,7 +3465,7 @@ def get_history(algorithm, symbol):
 
             var expectedStart = DateTime.ParseExact(expectedStartExchangeTime, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
                 .ConvertToUtc(hsi.Exchange.TimeZone);
-            var request = _testHistoryProvider.HistryRequests.Single(x => x.DataType == typeof(TradeBar));
+            var request = _testHistoryProvider.HistoryRequests.Single(x => x.DataType == typeof(TradeBar));
             Assert.AreEqual(expectedStart, request.StartTimeUtc);
             Assert.AreEqual(algorithm.UtcTime, request.EndTimeUtc);
             Assert.AreEqual(Resolution.Daily, request.Resolution);
@@ -3920,6 +4046,7 @@ def get_history(algorithm, security):
             }
         }
 
+        [Parallelizable(ParallelScope.All)]
         [TestCase(true, Resolution.Tick, true)]
         [TestCase(true, Resolution.Second, true)]
         [TestCase(true, Resolution.Minute, true)]
@@ -4050,7 +4177,7 @@ def get_history(algorithm, symbol):
         }
 
         [TestCaseSource(nameof(GetHistoryRequestFromNonTradableDateTestCases))]
-        public void GetsRightSliceCountForDailyPeriodHisotryRequestFromNonTradableDate(DateTime dateTime)
+        public void GetsRightSliceCountForDailyPeriodHistoryRequestFromNonTradableDate(DateTime dateTime)
         {
             var algorithm = GetAlgorithm(dateTime);
             Assert.AreEqual(dateTime, algorithm.Time);
@@ -4327,21 +4454,21 @@ def get_history(algorithm, symbol):
             {
                 using var pyDate = date.ToPython();
                 var constituents = (List<T>)df.loc[pyDate].As<List<T>>();
-                var flattendDfConstituents = flattenedDf.loc[pyDate];
+                var flattenedDfConstituents = flattenedDf.loc[pyDate];
 
                 CollectionAssert.IsNotEmpty(constituents);
-                Assert.AreEqual(flattendDfConstituents.shape[0].As<int>(), constituents.Count);
+                Assert.AreEqual(flattenedDfConstituents.shape[0].As<int>(), constituents.Count);
 
                 var constituentsSymbols = constituents.Select(x => x.Symbol).ToList();
-                var flattendDfConstituentsSymbols = ((List<Symbol>)flattendDfConstituents.index.to_list().As<List<Symbol>>()).ToList();
-                CollectionAssert.AreEqual(flattendDfConstituentsSymbols, constituentsSymbols);
+                var flattenedDfConstituentsSymbols = ((List<Symbol>)flattenedDfConstituents.index.to_list().As<List<Symbol>>()).ToList();
+                CollectionAssert.AreEqual(flattenedDfConstituentsSymbols, constituentsSymbols);
 
                 var constituentsWeights = constituents.Select(x => getWeight(x)).ToList();
-                var flattendDfConstituentsWeights = constituentsSymbols
-                    .Select(symbol => flattendDfConstituents.loc[symbol.ToPython()]["weight"].As<decimal>())
+                var flattenedDfConstituentsWeights = constituentsSymbols
+                    .Select(symbol => flattenedDfConstituents.loc[symbol.ToPython()]["weight"].As<decimal>())
                     .Cast<decimal>()
                     .ToList();
-                CollectionAssert.AreEqual(flattendDfConstituentsWeights, constituentsWeights);
+                CollectionAssert.AreEqual(flattenedDfConstituentsWeights, constituentsWeights);
             }
 
             Log.Debug((string)df.to_string());
@@ -4522,7 +4649,7 @@ def get_history(algorithm, symbol):
         private class TestHistoryProvider : HistoryProviderBase
         {
             public override int DataPointCount { get; }
-            public List<HistoryRequest> HistryRequests { get; } = new List<HistoryRequest>();
+            public List<HistoryRequest> HistoryRequests { get; } = new List<HistoryRequest>();
 
             public List<Slice> Slices { get; set; } = new List<Slice>();
 
@@ -4535,7 +4662,7 @@ def get_history(algorithm, symbol):
             {
                 foreach (var request in requests)
                 {
-                    HistryRequests.Add(request);
+                    HistoryRequests.Add(request);
                 }
 
                 if (!requests.Any()) return Enumerable.Empty<Slice>().ToList();

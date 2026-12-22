@@ -58,7 +58,7 @@ namespace QuantConnect
             public static string InvalidInitialMarginRequirement = "Initial margin requirement must be between 0 and 1";
 
             /// <summary>
-            /// String messsage saying: Maintenance margin requirement must be between 0 and 1 
+            /// String message saying: Maintenance margin requirement must be between 0 and 1 
             /// </summary>
             public static string InvalidMaintenanceMarginRequirement = "Maintenance margin requirement must be between 0 and 1";
 
@@ -82,7 +82,7 @@ namespace QuantConnect
             }
 
             /// <summary>
-            /// Returns a string mesage containing information about the order ID, the initial margin and
+            /// Returns a string message containing information about the order ID, the initial margin and
             /// the free margin
             /// </summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -283,7 +283,7 @@ namespace QuantConnect
             }
 
             /// <summary>
-            /// Parses the given CashBook into a string mesage with basic information about it
+            /// Parses the given CashBook into a string message with basic information about it
             /// </summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public static string ToString(Securities.CashBook cashBook)
@@ -628,6 +628,16 @@ namespace QuantConnect
                 "Please find your specific market in the symbol-properties database.";
 
             /// <summary>
+            /// Returns a string message saying the market hours database file was not found, so the file in the version 1 format is used
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static string FileNotFound(string path, string fileNameVersion1)
+            {
+                return $"MarketHoursDatabase.FromDataFolder(): '{path}' was not found, using '{fileNameVersion1}' instead, " +
+                    "which is out of date and will stop being read. Please update the data folder.";
+            }
+
+            /// <summary>
             /// Returns a string message saying it was impossible to locate exchange hours for the given key. It also
             /// mentiones the available keys
             /// </summary>
@@ -817,6 +827,29 @@ namespace QuantConnect
             {
                 return $"Did not find last market open for {localDateTime}. IsMarketAlwaysOpen: {isMarketAlwaysOpen}";
             }
+
+            /// <summary>
+            /// String message saying at least one schedule is required
+            /// </summary>
+            public static string ScheduleRequired = "At least one market hours schedule is required.";
+
+            /// <summary>
+            /// Returns a string message saying two schedules start on the same given date
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static string DuplicateScheduleStartDate(DateTime startDate)
+            {
+                return Invariant($"More than one market hours schedule starts on {startDate:yyyy-MM-dd}.");
+            }
+
+            /// <summary>
+            /// Returns a string message saying the schedule that applies on the given date has no session for the given kind of day
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static string SessionNotFound(string sessionName, DateTime date)
+            {
+                return Invariant($"{date:yyyy-MM-dd} is a '{sessionName}' day but the market hours schedule that applies on that date has no '{sessionName}' session.");
+            }
         }
 
         /// <summary>
@@ -873,7 +906,7 @@ namespace QuantConnect
                 "Portfolio object is an adaptor for Security Manager. To add a new asset add the required data during initialization.";
 
             /// <summary>
-            /// Returns a string message saying the Portfolio object object is an adaptor for Security Manager and cannot be cleared
+            /// Returns a string message saying the Portfolio object is an adaptor for Security Manager and cannot be cleared
             /// </summary>
             public static string DictionaryClearNotImplemented = "Portfolio object is an adaptor for Security Manager and cannot be cleared.";
 

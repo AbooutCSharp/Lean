@@ -739,7 +739,7 @@ namespace QuantConnect
         Completed,
 
         /// <summary>
-        /// Runtime Error Stoped Algorithm (7)
+        /// Runtime Error Stopped Algorithm (7)
         /// </summary>
         RuntimeError,
 
@@ -1115,6 +1115,12 @@ namespace QuantConnect
                     case "MM":
                     case "MEMX":
                         return Exchange.MEMX;
+                    case "G":
+                    case "NE24X":
+                        return Exchange.NE24X;
+                    case "F":
+                    case "TXSE":
+                        return Exchange.TXSE;
                     case "CSFB":
                         return Exchange.CSFB;
                 }
@@ -1169,6 +1175,8 @@ namespace QuantConnect
                     case "MIAX SAPPHIRE":
                     case "MIAX_SAPPHIRE":
                         return Exchange.MIAX_SAPPHIRE;
+                    case "MX2":
+                        return Exchange.MX2;
                     default:
                         return Exchange.UNKNOWN;
                 }

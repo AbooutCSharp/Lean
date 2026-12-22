@@ -390,7 +390,7 @@ namespace QuantConnect.AlgorithmFactory.Python.Wrappers
         public ScheduleManager Schedule => _baseAlgorithm.Schedule;
 
         /// <summary>
-        /// Security object collection class stores an array of objects representing representing each security/asset
+        /// Security object collection class stores an array of objects representing each security/asset
         /// we have a subscription for.
         /// </summary>
         /// <remarks>It is an IDictionary implementation and can be indexed by symbol</remarks>
@@ -504,7 +504,7 @@ namespace QuantConnect.AlgorithmFactory.Python.Wrappers
         public ITimeKeeper TimeKeeper => _baseAlgorithm.TimeKeeper;
 
         /// <summary>
-        /// Data subscription manager controls the information and subscriptions the algorithms recieves.
+        /// Data subscription manager controls the information and subscriptions the algorithms receives.
         /// Subscription configurations can be added through the Subscription Manager.
         /// </summary>
         public SubscriptionManager SubscriptionManager => _baseAlgorithm.SubscriptionManager;
@@ -537,7 +537,7 @@ namespace QuantConnect.AlgorithmFactory.Python.Wrappers
         /// <summary>
         /// Security transaction manager class controls the store and processing of orders.
         /// </summary>
-        /// <remarks>The orders and their associated events are accessible here. When a new OrderEvent is recieved the algorithm portfolio is updated.</remarks>
+        /// <remarks>The orders and their associated events are accessible here. When a new OrderEvent is received the algorithm portfolio is updated.</remarks>
         public SecurityTransactionManager Transactions => _baseAlgorithm.Transactions;
 
         /// <summary>
@@ -1231,7 +1231,7 @@ namespace QuantConnect.AlgorithmFactory.Python.Wrappers
         /// Sets the object store
         /// </summary>
         /// <param name="objectStore">The object store</param>
-        public void SetObjectStore(IObjectStore objectStore) => _baseAlgorithm.SetObjectStore(objectStore);
+        public void SetObjectStore(IObjectStore objectStore) => _baseAlgorithm.SetObjectStore(new PythonObjectStore(objectStore, _baseAlgorithm.Debug));
 
         /// <summary>
         /// Determines if the Symbol is shortable at the brokerage

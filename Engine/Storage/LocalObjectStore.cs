@@ -19,7 +19,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading;
 using QuantConnect.Configuration;
 using QuantConnect.Interfaces;
@@ -112,7 +111,6 @@ namespace QuantConnect.Lean.Engine.Storage
         }
 
         private Timer _persistenceTimer;
-        private Regex _pathRegex = new(@"^\.?[a-zA-Z0-9\\/_#\-\$= ]+\.?[a-zA-Z0-9]*$", RegexOptions.Compiled);
         private readonly ConcurrentDictionary<string, ObjectStoreEntry> _storage = new();
         private readonly object _persistLock = new object();
 
@@ -266,6 +264,11 @@ namespace QuantConnect.Lean.Engine.Storage
                 throw new InvalidOperationException($"LocalObjectStore.ContainsKey(): {NoReadPermissionsError}");
             }
 
+            if (HasParentComponent(path))
+            {
+                return false;
+            }
+
             path = NormalizePath(path);
             if (_storage.ContainsKey(path))
             {
@@ -292,7 +295,14 @@ namespace QuantConnect.Lean.Engine.Storage
             // Ensure we have the key, also takes care of null or improper access
             if (!ContainsKey(path))
             {
-                throw new KeyNotFoundException($"Object with path '{path}' was not found in the current project. " +
+                // list the available keys so a near-miss (typo, wrong extension) is visible in the error itself
+                var keys = Keys;
+                var sample = string.Join(", ", keys.Take(10).Select(key => $"'{key}'"));
+                if (keys.Count > 10)
+                {
+                    sample += ", ...";
+                }
+                throw new KeyNotFoundException($"Object with path '{path}' was not found in the current project. Keys: [{sample}]. " +
                     "Please use ObjectStore.ContainsKey(key) to check if an object exists before attempting to read."
                 );
             }
@@ -326,15 +336,7 @@ namespace QuantConnect.Lean.Engine.Storage
             {
                 throw new InvalidOperationException($"LocalObjectStore.SaveBytes(): {NoWritePermissionsError}");
             }
-            else if (!_pathRegex.IsMatch(path))
-            {
-                throw new ArgumentException($"LocalObjectStore: path is not supported: '{path}'");
-            }
-            else if (path.Count(c => c == '/') > 100 || path.Count(c => c == '\\') > 100)
-            {
-                // just in case
-                throw new ArgumentException($"LocalObjectStore: path is not supported: '{path}'");
-            }
+            ObjectStore.ValidateKey(path);
 
             // after we check the regex
             path = NormalizePath(path);
@@ -453,6 +455,11 @@ namespace QuantConnect.Lean.Engine.Storage
                 throw new InvalidOperationException($"LocalObjectStore.Delete(): {NoDeletePermissionsError}");
             }
 
+            if (HasParentComponent(path))
+            {
+                return false;
+            }
+
             path = NormalizePath(path);
 
             var wasInCache = _storage.TryRemove(path, out var _);
@@ -492,7 +499,7 @@ namespace QuantConnect.Lean.Engine.Storage
             }
             else
             {
-                // Persist to ensure pur files are up to date
+                // Persist to ensure our files are up to date
                 Persist();
             }
 
@@ -555,7 +562,7 @@ namespace QuantConnect.Lean.Engine.Storage
         }
 
         /// <summary>
-        /// Get's a file path for a given path.
+        /// Gets a file path for a given path.
         /// Internal use only because it does not guarantee the existence of the file.
         /// </summary>
         protected string PathForKey(string path)
@@ -599,50 +606,49 @@ namespace QuantConnect.Lean.Engine.Storage
         /// <returns>True if persistence was successful, otherwise false</returns>
         protected virtual bool PersistData()
         {
-            try
+            var success = true;
+            foreach (var kvp in _storage)
             {
-                // Write our store data to disk
-                // Skip the key associated with null values. They are not linked to a file yet or not loaded
-                // Also skip fails which are not flagged as dirty
-                foreach (var kvp in _storage)
+                if (kvp.Value.Data == null || !kvp.Value.IsDirty)
                 {
-                    if (kvp.Value.Data != null && kvp.Value.IsDirty)
+                    continue;
+                }
+
+                try
+                {
+                    var filePath = PathForKey(kvp.Key);
+                    // directory might not exist for custom prefix
+                    var parentDirectory = Path.GetDirectoryName(filePath);
+                    if (!FileHandler.DirectoryExists(parentDirectory))
                     {
-                        var filePath = PathForKey(kvp.Key);
-                        // directory might not exist for custom prefix
-                        var parentDirectory = Path.GetDirectoryName(filePath);
-                        if (!FileHandler.DirectoryExists(parentDirectory))
+                        FileHandler.CreateDirectory(parentDirectory);
+                    }
+                    FileHandler.WriteAllBytes(filePath, kvp.Value.Data);
+
+                    // clear the dirty flag
+                    kvp.Value.SetClean();
+
+                    // This kvp could have been deleted by the Delete() method
+                    if (!_storage.Contains(kvp))
+                    {
+                        try
                         {
-                            FileHandler.CreateDirectory(parentDirectory);
+                            FileHandler.Delete(filePath);
                         }
-                        FileHandler.WriteAllBytes(filePath, kvp.Value.Data);
-
-                        // clear the dirty flag
-                        kvp.Value.SetClean();
-
-                        // This kvp could have been deleted by the Delete() method
-                        if (!_storage.Contains(kvp))
+                        catch
                         {
-                            try
-                            {
-                                FileHandler.Delete(filePath);
-                            }
-                            catch
-                            {
-                                // This try sentence is to prevent a race condition with the Delete() method
-                            }
+                            // This try sentence is to prevent a race condition with the Delete() method
                         }
                     }
                 }
-
-                return true;
+                catch (Exception err)
+                {
+                    success = false;
+                    Log.Error(err, $"LocalObjectStore.PersistData(): Failed to persist key '{kvp.Key}'.");
+                    OnErrorRaised(err);
+                }
             }
-            catch (Exception err)
-            {
-                Log.Error(err, "LocalObjectStore.PersistData()");
-                OnErrorRaised(err);
-                return false;
-            }
+            return success;
         }
 
         /// <summary>
@@ -668,6 +674,14 @@ namespace QuantConnect.Lean.Engine.Storage
                 return path;
             }
             return path.TrimStart('.').TrimStart('/', '\\').Replace('\\', '/');
+        }
+
+        /// <summary>
+        /// Whether the key has a '..' component, with either separator: such keys aren't supported, wherever they resolve
+        /// </summary>
+        private static bool HasParentComponent(string path)
+        {
+            return path.Split('/', '\\').Contains("..");
         }
 
         private bool TryCreateObjectStoreEntry(string filePath, string path, out ObjectStoreEntry objectStoreEntry)

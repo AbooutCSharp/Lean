@@ -42,9 +42,10 @@ namespace QuantConnect.Tests.Common.Util
             {
                 var original = originalListing[kvp.Key];
                 Assert.AreEqual(original.DataTimeZone, kvp.Value.DataTimeZone);
-                CollectionAssert.AreEqual(original.ExchangeHours.Holidays, kvp.Value.ExchangeHours.Holidays);
-                CollectionAssert.AreEqual(original.ExchangeHours.EarlyCloses, kvp.Value.ExchangeHours.EarlyCloses);
-                CollectionAssert.AreEqual(original.ExchangeHours.LateOpens, kvp.Value.ExchangeHours.LateOpens);
+                // the dates are written sorted, which is not always the order they are in the calendars of the entry
+                CollectionAssert.AreEquivalent(original.ExchangeHours.Holidays, kvp.Value.ExchangeHours.Holidays);
+                CollectionAssert.AreEquivalent(original.ExchangeHours.EarlyCloses, kvp.Value.ExchangeHours.EarlyCloses);
+                CollectionAssert.AreEquivalent(original.ExchangeHours.LateOpens, kvp.Value.ExchangeHours.LateOpens);
 
                 foreach (var value in Enum.GetValues(typeof(DayOfWeek)))
                 {
@@ -67,7 +68,7 @@ namespace QuantConnect.Tests.Common.Util
             string testKey,
             string specificEntryKey)
         {
-            var datesWereOverriden = false;
+            var datesWereOverridden = false;
 
             foreach (var date in commonDateTimes.Keys)
             {
@@ -84,11 +85,11 @@ namespace QuantConnect.Tests.Common.Util
                     var time = TimeSpan.Parse(timeStr, CultureInfo.InvariantCulture);
                     Assert.AreEqual(time, specificDateTimes[date]);
 
-                    datesWereOverriden = true;
+                    datesWereOverridden = true;
                 }
             }
 
-            Assert.IsTrue(datesWereOverriden);
+            Assert.IsTrue(datesWereOverridden);
         }
 
         [Test]

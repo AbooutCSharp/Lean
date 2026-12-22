@@ -364,7 +364,7 @@ namespace QuantConnect
         /// <param name="data">The file contents in bytes to be zipped</param>
         /// <param name="mode">The archive mode</param>
         /// <param name="compressionLevel">The desired compression level</param>
-        /// <param name="leaveStreamOpen">True to leave the taget stream open</param>
+        /// <param name="leaveStreamOpen">True to leave the target stream open</param>
         /// <returns>The zipped file as a byte array</returns>
         public static async Task ZipStreamsAsync(Stream target, IEnumerable<KeyValuePair<string, Stream>> data, ZipArchiveMode? mode = null,
             CompressionLevel? compressionLevel = null, bool leaveStreamOpen = false)
@@ -908,7 +908,7 @@ namespace QuantConnect
             catch
             {
                 // lets catch the exception just to log some information about the zip file
-                Log.Error($"Compression.UnzipToFolder(): Failure: outFolder: {outFolder} - files: {string.Join(",", files)}");
+                Log.Error($"Compression.UnzipToFolder(): Failure: outFolder: {outFolder} - zip bytes: {dataStream.Length} - files: {string.Join(",", files)}");
                 throw;
             }
             return files;

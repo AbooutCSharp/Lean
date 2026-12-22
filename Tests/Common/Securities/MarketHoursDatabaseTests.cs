@@ -19,6 +19,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using QuantConnect.Configuration;
 using QuantConnect.Securities;
@@ -338,6 +339,96 @@ namespace QuantConnect.Tests.Common.Securities
             Assert.AreEqual(lateOpenHour, futureEntry.ExchangeHours.GetMarketHours(earlyCloseDate).GetMarketOpen(earlyCloseHour, true));
         }
 
+        [TestCase("6/25/2008", "14:30:00", "6/24/2008")]
+        [TestCase("9/15/2009", "14:30:00", "9/14/2009")]
+        [TestCase("7/24/2012", "13:00:00", "7/23/2012")]
+        [TestCase("5/22/2013", "13:00:00", "5/21/2013")]
+        [TestCase("9/23/2013", "13:00:00", "9/19/2013")]
+        [TestCase("9/16/2014", "13:00:00", "9/15/2014")]
+        [TestCase("8/19/2020", "13:30:00", "8/18/2020")]
+        [TestCase("6/28/2021", "13:30:00", "6/25/2021")]
+        [TestCase("8/25/2022", "13:00:00", "8/24/2022")]
+        [TestCase("10/9/2023", "14:00:00", "10/6/2023")]
+        public void HangSengIndexTradesOnlyInTheAfternoonOnSevereWeatherDays(string date, string afternoonOpen, string previousTradingDay)
+        {
+            var provider = MarketHoursDatabase.FromDataFolder();
+            var index = Symbol.Create("HSI", SecurityType.Index, Market.HKFE);
+            var exchangeHours = provider.GetExchangeHours(Market.HKFE, index, SecurityType.Index);
+            var severeWeatherDay = DateTime.Parse(date, CultureInfo.InvariantCulture);
+
+            var segment = exchangeHours.GetMarketHours(severeWeatherDay).Segments.Single();
+            Assert.AreEqual(TimeSpan.Parse(afternoonOpen, CultureInfo.InvariantCulture), segment.Start);
+            Assert.AreEqual(new TimeSpan(16, 0, 0), segment.End);
+            Assert.AreEqual(MarketHoursState.Market, segment.State);
+
+            var ordinaryDay = DateTime.Parse(previousTradingDay, CultureInfo.InvariantCulture);
+            Assert.AreEqual(2, exchangeHours.GetMarketHours(ordinaryDay).Segments.Count);
+        }
+
+        // On the eves of Christmas, New Year and Lunar New Year HSI futures trade until 12:30, without an afternoon or after-hours session.
+        // The previous evening's after-hours session ends at 03:00 of the eve, except on a Monday
+        [TestCase("2018-12-24", "Monday: PreMarket: 08:45:00-09:15:00 | Market: 09:15:00-12:30:00")]
+        [TestCase("2024-02-09", "Friday: PreMarket: 00:00:00-03:00:00 | PreMarket: 08:45:00-09:15:00 | Market: 09:15:00-12:30:00")]
+        [TestCase("2025-12-24", "Wednesday: PreMarket: 00:00:00-03:00:00 | PreMarket: 08:45:00-09:15:00 | Market: 09:15:00-12:30:00")]
+        [TestCase("2025-12-31", "Wednesday: PreMarket: 00:00:00-03:00:00 | PreMarket: 08:45:00-09:15:00 | Market: 09:15:00-12:30:00")]
+        [TestCase("2026-02-16", "Monday: PreMarket: 08:45:00-09:15:00 | Market: 09:15:00-12:30:00")]
+        [TestCase("2026-12-24", "Thursday: PreMarket: 00:00:00-03:00:00 | PreMarket: 08:45:00-09:15:00 | Market: 09:15:00-12:30:00")]
+        [TestCase("2026-12-31", "Thursday: PreMarket: 00:00:00-03:00:00 | PreMarket: 08:45:00-09:15:00 | Market: 09:15:00-12:30:00")]
+        public void HangSengFuturesTradeUntil1230OnEves(string date, string expectedHours)
+        {
+            var exchangeHours = MarketHoursDatabase.FromDataFolder().GetEntry(Market.HKFE, "HSI", SecurityType.Future).ExchangeHours;
+            var eve = DateTime.Parse(date, CultureInfo.InvariantCulture);
+
+            Assert.AreEqual(expectedHours, exchangeHours.GetMarketHours(eve).ToString());
+            Assert.AreEqual(new TimeSpan(12, 30, 0), exchangeHours.EarlyCloses[eve]);
+            Assert.IsTrue(exchangeHours.IsOpen(eve.Add(new TimeSpan(12, 29, 0)), false));
+            Assert.IsFalse(exchangeHours.IsOpen(eve.Add(new TimeSpan(12, 30, 0)), true));
+            // there's no after-hours session, which would end at 03:00 of the next date
+            Assert.IsFalse(exchangeHours.IsOpen(eve.AddDays(1).AddHours(1), true));
+        }
+
+        // 2027-01-01 is a Friday holiday: there's no after-hours session to continue on the Saturday,
+        // so the next opening after the 2026-12-31 eve is the Monday's pre-market
+        [TestCase("2026-12-31 12:30")]
+        [TestCase("2027-01-01 18:00")]
+        public void HangSengFuturesNextOpenAfterTheNewYearEve(string time)
+        {
+            var exchangeHours = MarketHoursDatabase.FromDataFolder().GetEntry(Market.HKFE, "HSI", SecurityType.Future).ExchangeHours;
+            var localTime = DateTime.Parse(time, CultureInfo.InvariantCulture);
+
+            Assert.AreEqual(new DateTime(2027, 1, 4, 8, 45, 0), exchangeHours.GetNextMarketOpen(localTime, true));
+        }
+
+        // HSI futures' after-hours session starts at 17:00 from 2026-07-20, at 17:15 before, and ends at 03:00 of the next date
+        [TestCase("2026-07-16", "17:15:00")]
+        [TestCase("2026-07-17", "17:15:00")]
+        [TestCase("2026-07-20", "17:00:00")]
+        [TestCase("2026-12-04", "17:00:00")]
+        public void HangSengFuturesAfterHoursSessionStart(string date, string afterHoursStart)
+        {
+            var exchangeHours = MarketHoursDatabase.FromDataFolder().GetEntry(Market.HKFE, "HSI", SecurityType.Future).ExchangeHours;
+            var day = DateTime.Parse(date, CultureInfo.InvariantCulture);
+            var start = day.Add(TimeSpan.Parse(afterHoursStart, CultureInfo.InvariantCulture));
+
+            Assert.AreEqual($"PostMarket: {afterHoursStart}-1.00:00:00", exchangeHours.GetMarketHours(day).Segments.Last().ToString());
+            Assert.IsFalse(exchangeHours.IsOpen(start.AddMinutes(-1), true));
+            Assert.IsTrue(exchangeHours.IsOpen(start, true));
+            Assert.IsTrue(exchangeHours.IsOpen(day.AddDays(1).Add(new TimeSpan(2, 59, 0)), true));
+            Assert.IsFalse(exchangeHours.IsOpen(day.AddDays(1).AddHours(3), true));
+        }
+
+        // the 17:00 start is HSI's: the HKFE futures without an entry of their own keep the after-hours session starting at 17:15
+        [TestCase("2026-07-16")]
+        [TestCase("2026-12-04")]
+        public void OtherHkfeFuturesKeepTheAfterHoursSessionStart(string date)
+        {
+            var exchangeHours = MarketHoursDatabase.FromDataFolder().GetEntry(Market.HKFE, "VHSI", SecurityType.Future).ExchangeHours;
+            var day = DateTime.Parse(date, CultureInfo.InvariantCulture);
+
+            Assert.AreEqual("PostMarket: 17:15:00-1.00:00:00", exchangeHours.GetMarketHours(day).Segments.Last().ToString());
+            Assert.IsFalse(exchangeHours.IsOpen(day.Add(new TimeSpan(17, 5, 0)), true));
+        }
+
         [Test]
         public void CorrectlyReadFxcmForexMarketHours()
         {
@@ -434,8 +525,8 @@ namespace QuantConnect.Tests.Common.Securities
         public void MissingOptionsEntriesResolveToUnderlyingMarketHours(string optionTicker, SecurityType securityType, string market)
         {
             var provider = MarketHoursDatabase.FromDataFolder();
-            var underlyingTIcker = OptionSymbol.MapToUnderlying(optionTicker, securityType);
-            var underlying = Symbol.Create(underlyingTIcker, securityType, market);
+            var underlyingTicker = OptionSymbol.MapToUnderlying(optionTicker, securityType);
+            var underlying = Symbol.Create(underlyingTicker, securityType, market);
             var option = Symbol.CreateOption(
                 underlying,
                 market,
@@ -478,6 +569,80 @@ namespace QuantConnect.Tests.Common.Securities
             var underlyingEntry = provider.GetEntry(Market.USA, underlying, underlying.SecurityType);
             var optionEntry = provider.GetEntry(Market.USA, option, option.SecurityType);
             Assert.AreEqual(underlyingEntry.ExchangeHours.EarlyCloses, optionEntry.ExchangeHours.EarlyCloses);
+        }
+
+        [TestCase("NDX", SecurityType.Index, "America/New_York", 13)]
+        [TestCase("NDX", SecurityType.IndexOption, "America/New_York", 13)]
+        [TestCase("NDXP", SecurityType.IndexOption, "America/New_York", 13)]
+        [TestCase("NQX", SecurityType.IndexOption, "America/New_York", 13)]
+        [TestCase("SPX", SecurityType.Index, "America/Chicago", 12)]
+        [TestCase("SPX", SecurityType.IndexOption, "America/Chicago", 12)]
+        [TestCase("SPXW", SecurityType.IndexOption, "America/Chicago", 12)]
+        public void USIndexInheritedEarlyClosesKeepTheirInstant(string ticker, SecurityType securityType, string timeZone, int earlyCloseHour)
+        {
+            var date = new DateTime(2025, 11, 28);
+            var symbol = Symbol.Create(OptionSymbol.MapToUnderlying(ticker, securityType), SecurityType.Index, Market.USA);
+            if (securityType == SecurityType.IndexOption)
+            {
+                symbol = Symbol.CreateOption(symbol, ticker, Market.USA, OptionStyle.European, OptionRight.Call, 200m, date);
+            }
+
+            var exchangeHours = MarketHoursDatabase.FromDataFolder().GetExchangeHours(Market.USA, symbol, securityType);
+
+            Assert.AreEqual(timeZone, exchangeHours.TimeZone.Id);
+            Assert.AreEqual(new TimeSpan(earlyCloseHour, 0, 0), exchangeHours.EarlyCloses[date]);
+            Assert.AreEqual(date.AddHours(earlyCloseHour), exchangeHours.GetLastDailyMarketClose(date, false));
+        }
+
+        [Test]
+        public void InheritedEarlyClosesAndLateOpensAreConvertedToTheExchangeTimeZone()
+        {
+            var json = @"{
+  ""entries"": {
+    ""Index-usa-[*]"": {
+      ""dataTimeZone"": ""America/Chicago"", ""exchangeTimeZone"": ""America/Chicago"",
+      ""monday"": [], ""tuesday"": [], ""wednesday"": [], ""thursday"": [], ""friday"": [], ""saturday"": [], ""sunday"": [],
+      ""holidays"": [],
+      ""earlyCloses"": { ""11/28/2025"": ""12:00:00"", ""12/24/2025"": ""23:30:00"" },
+      ""lateOpens"": { ""11/28/2025"": ""09:30:00"" }
+    },
+    ""Index-usa-NDX"": {
+      ""dataTimeZone"": ""America/New_York"", ""exchangeTimeZone"": ""America/New_York"",
+      ""monday"": [], ""tuesday"": [], ""wednesday"": [], ""thursday"": [], ""friday"": [], ""saturday"": [], ""sunday"": [],
+      ""holidays"": []
+    },
+    ""Index-usa-TESTCHI"": {
+      ""dataTimeZone"": ""America/Chicago"", ""exchangeTimeZone"": ""America/Chicago"",
+      ""monday"": [], ""tuesday"": [], ""wednesday"": [], ""thursday"": [], ""friday"": [], ""saturday"": [], ""sunday"": [],
+      ""holidays"": []
+    },
+    ""IndexOption-usa-NDXP"": {
+      ""dataTimeZone"": ""America/Los_Angeles"", ""exchangeTimeZone"": ""America/Los_Angeles"",
+      ""monday"": [], ""tuesday"": [], ""wednesday"": [], ""thursday"": [], ""friday"": [], ""saturday"": [], ""sunday"": [],
+      ""holidays"": []
+    }
+  }
+}";
+            var database = JsonConvert.DeserializeObject<MarketHoursDatabase>(json);
+
+            var newYork = database.GetExchangeHours(Market.USA, Symbol.Create("NDX", SecurityType.Index, Market.USA), SecurityType.Index);
+            Assert.AreEqual(new TimeSpan(13, 0, 0), newYork.EarlyCloses[new DateTime(2025, 11, 28)]);
+            Assert.AreEqual(new TimeSpan(10, 30, 0), newYork.LateOpens[new DateTime(2025, 11, 28)]);
+            // 23:30 Chicago is 00:30 of the next day in New York
+            Assert.IsFalse(newYork.EarlyCloses.ContainsKey(new DateTime(2025, 12, 24)));
+            Assert.AreEqual(new TimeSpan(0, 30, 0), newYork.EarlyCloses[new DateTime(2025, 12, 25)]);
+
+            var chicago = database.GetExchangeHours(Market.USA, Symbol.Create("TESTCHI", SecurityType.Index, Market.USA), SecurityType.Index);
+            Assert.AreEqual(new TimeSpan(12, 0, 0), chicago.EarlyCloses[new DateTime(2025, 11, 28)]);
+            Assert.AreEqual(new TimeSpan(9, 30, 0), chicago.LateOpens[new DateTime(2025, 11, 28)]);
+
+            // the option inherits its New York underlying's calendar, already converted from the Chicago one
+            var underlying = Symbol.Create("NDX", SecurityType.Index, Market.USA);
+            var option = Symbol.CreateOption(underlying, "NDXP", Market.USA, OptionStyle.European, OptionRight.Call, 200m, new DateTime(2025, 11, 28));
+            var losAngeles = database.GetExchangeHours(Market.USA, option, SecurityType.IndexOption);
+            Assert.AreEqual(new TimeSpan(10, 0, 0), losAngeles.EarlyCloses[new DateTime(2025, 11, 28)]);
+            Assert.AreEqual(new TimeSpan(7, 30, 0), losAngeles.LateOpens[new DateTime(2025, 11, 28)]);
+            Assert.AreEqual(new TimeSpan(21, 30, 0), losAngeles.EarlyCloses[new DateTime(2025, 12, 24)]);
         }
 
         [TestCase("GC", Market.COMEX, "OG")]
@@ -652,7 +817,7 @@ namespace QuantConnect.Tests.Common.Securities
                         $"Segments overlap for {symbol} on {date:yyyy-MM-dd} between {segments[i - 1]} and {segments[i]}");
                 }
 
-                bool hasEarlyClose = exchangeHours.EarlyCloses.TryGetValue(date, out var earlyCloseTime);
+                bool hasEarlyClose = exchangeHours.EarlyCloses.TryGetValue(date, out _);
                 bool hasLateOpen = exchangeHours.LateOpens.TryGetValue(date, out var lateOpenTime);
                 if (hasEarlyClose && hasLateOpen && segments.Count > 0)
                 {

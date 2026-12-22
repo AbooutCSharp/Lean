@@ -23,7 +23,7 @@ using MathNet.Numerics.LinearRegression;
 namespace QuantConnect.Indicators
 {
     /// <summary>
-    /// An Autoregressive Intergrated Moving Average (ARIMA) is a time series model which can be used to describe a set of data.
+    /// An Autoregressive Integrated Moving Average (ARIMA) is a time series model which can be used to describe a set of data.
     /// In particular,with Xₜ representing the series, the model assumes the data are of form
     /// (after differencing <see cref="_diffOrder" /> times):
     /// <para>
@@ -280,7 +280,7 @@ namespace QuantConnect.Indicators
                 appendedData.Add(doubles.ToArray());
             }
 
-            double[] maFits = default;
+            double[] maFits;
             if (HandleExceptions)
             {
                 try
@@ -297,7 +297,7 @@ namespace QuantConnect.Indicators
                     }
 
                     // The method Fit.MultiDim takes the appendedData array of mxn(m rows, n columns), computes its
-                    // transpose of size nxm, and then multiplies the tranpose with the original matrix, so the
+                    // transpose of size nxm, and then multiplies the transpose with the original matrix, so the
                     // resultant matrix is of size nxn. Then a linear system Ax=b is solved where A is the
                     // aforementioned matrix and b is the data. Thus, the size of the response x is n
                     //
@@ -367,7 +367,7 @@ namespace QuantConnect.Indicators
                     }
 
                     // The method Fit.MultiDim takes the lags array of mxn(m rows, n columns), computes its
-                    // transpose of size nxm, and then multiplies the tranpose with the original matrix, so the
+                    // transpose of size nxm, and then multiplies the transpose with the original matrix, so the
                     // resultant matrix is of size nxn. Then a linear system Ax=b is solved where A is the
                     // aforementioned matrix and b is the data. Thus, the size of the response x is n
                     //

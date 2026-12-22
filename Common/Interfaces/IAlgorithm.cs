@@ -65,7 +65,7 @@ namespace QuantConnect.Interfaces
         }
 
         /// <summary>
-        /// Data subscription manager controls the information and subscriptions the algorithms recieves.
+        /// Data subscription manager controls the information and subscriptions the algorithms receives.
         /// Subscription configurations can be added through the Subscription Manager.
         /// </summary>
         SubscriptionManager SubscriptionManager
@@ -83,7 +83,7 @@ namespace QuantConnect.Interfaces
         }
 
         /// <summary>
-        /// Security object collection class stores an array of objects representing representing each security/asset
+        /// Security object collection class stores an array of objects representing each security/asset
         /// we have a subscription for.
         /// </summary>
         /// <remarks>It is an IDictionary implementation and can be indexed by symbol</remarks>

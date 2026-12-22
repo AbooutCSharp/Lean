@@ -409,19 +409,19 @@ namespace QuantConnect.Tests.Engine.Results
             var equityPerformance = equity.ResampleEquivalence(dt => dt.Date, s => s.FirstValue()).PercentChange();
             var benchmarkPerformance = benchmark.PercentChange();
 
-            // Before 2020-01-10, the following Frame is created:
+            // The following Frame is created:
             // ==================================================================================
             // |                           equity              bench                perf        |
             // | 10/7/2013 12:00:00 AM  -> <missing>           <missing>            0           |
-            // | 10/8/2013 12:00:00 AM  -> 0                   -0.00835040609378598 0           |
-            // | 10/9/2013 12:00:00 AM  -> -0.0114877029999999 -0.0117646820298673  -0.0114877  |
-            // | 10/10/2013 12:00:00 AM -> 0.0111613132728369  0.000604537450206063 0.01116131  | <- (perf): This is the date we changed to minutely data.
-            // | 10/11/2013 12:00:00 AM -> 0.00642813429004656 0.0216210268330373   0.006428134 | <- If we were still using daily data, this value would be here: |
-            // | 10/12/2013 12:00:00 AM -> 0                   0.00638415728187288  0           | <----------------------------------------------------------------
+            // | 10/8/2013 12:00:00 AM  -> 0                   -0.0087038817532125  0           |
+            // | 10/9/2013 12:00:00 AM  -> -0.011121127        -0.0115877913009358  -0.01112113 |
+            // | 10/10/2013 12:00:00 AM -> 0.000512282154905   0.000543757827876358 0.0005122819 |
+            // | 10/11/2013 12:00:00 AM -> 0.0209270045689311  0.0221659977004138   0.020927    | <- (perf): The minute feed took over on 10/10.
+            // | 10/11/2013 8:00:00 PM  -> <missing>           0.00626326630191891  0.00590684  |
             // ==================================================================================
             //
-            // On 2013-10-10, we switch from Daily Resolution to Minute. From here onwards, our performance values
-            // are shifted backwards by 1 with the exception of the value on 10/10/2013 12:00:00 AM.
+            // On 2013-10-09 end of day we remove SPY (Daily) and re-add it at Minute resolution, so on 2013-10-10 the minute
+            // feed replaces the daily one: the RemoveSecurity liquidation and the re-buy both fill at the open of 10/10.
             Frame.CreateEmpty<DateTime, string>().Join("equity", equityPerformance).Join("bench", benchmarkPerformance).Join("perf", performance).Print();
 
             // Verify benchmark performance
@@ -453,9 +453,9 @@ namespace QuantConnect.Tests.Engine.Results
                 0,                      // First sample at start 10/7 12AM, zero because no change has occurred yet
                 0,                      // 10/7 - 10/8 <- We get first data at 12AM on 10/8
                 -0.01112113,            // 10/8 - 10/9 <- We buy with a MarketOnOpen order (submitted while the market is closed)
-                0.0005122819,           // 10/9 - 10/10 <- RemoveSecurity liquidation now converts (was filling at the stale previous close)
-                0.009923037000000001,   // 10/10 - 10/11
-                0.007853915             // 10/11 12AM - 10/11 8PM
+                0.0005122819,           // 10/9 - 10/10 <- RemoveSecurity at the end of 10/9 and re-add at Minute resolution
+                0.020926999999999998,   // 10/10 - 10/11 <- The minute feed takes over, the liquidation and the re-buy fill at the 10/10 open
+                0.00590684              // 10/11 12AM - 10/11 8PM
             };
 
             Assert.AreEqual(expectedPerformance, performance.Values.ToList());
@@ -470,8 +470,8 @@ namespace QuantConnect.Tests.Engine.Results
                 0,                          // First sample at start 10/7 12AM, seen as missing since percent change won't exists for that day
                 0,                          // 10/7 - 10/8 <- We get first data at 12AM on 10/8
                 -0.011121126999999979,      // 10/8 - 10/9 <- We buy with a MarketOnOpen order (submitted while the market is closed)
-                0.0005122821549045775,      // 10/9 - 10/10 <- RemoveSecurity liquidation now converts (was filling at the stale previous close)
-                0.009923037498293092,       // 10/10 - 10/11
+                0.0005122821549045775,      // 10/9 - 10/10 <- RemoveSecurity at the end of 10/9 and re-add at Minute resolution
+                0.020927004568931092,       // 10/10 - 10/11 <- The minute feed takes over, the liquidation and the re-buy fill at the 10/10 open
             };
 
             Assert.AreEqual(expectedEquityPerformance, equityPerformance.ValuesAll.ToList());
@@ -639,17 +639,210 @@ namespace QuantConnect.Tests.Engine.Results
             }
         }
 
+        [Test]
+        public void SkipsTheFinalAnalysisWhenTheAlgorithmFailedToLoad()
+        {
+            var previousLogHandler = Log.LogHandler;
+            var logHandler = new QueueLogHandler();
+            Log.LogHandler = logHandler;
+            try
+            {
+                using var api = new Api.Api();
+                using var messaging = new QuantConnect.Messaging.Messaging();
+                var resultHandler = new TestableBacktestingResultHandler();
+                resultHandler.Initialize(new(new BacktestNodePacket(), messaging, api, new BacktestingTransactionHandler(), null));
+
+                // An algorithm that fails to load is never set, and the handler still exits with the final result
+                resultHandler.Exit();
+
+                Assert.IsNotNull(resultHandler.FinalResult);
+                Assert.IsNull(resultHandler.FinalResult.Results.Analysis);
+                Assert.IsFalse(logHandler.Logs.Any(log => log.Message.Contains("Error running backtest analysis")));
+            }
+            finally
+            {
+                Log.LogHandler = previousLogHandler;
+            }
+        }
+
+        [Test]
+        public void BacktestingRuntimeStatisticsEmitsFourteenBuiltInsAndPreservesCustomRules()
+        {
+            using var api = new Api.Api();
+            using var messaging = new QuantConnect.Messaging.Messaging();
+            var resultHandler = new TestableBacktestingResultHandler { DisableResultsAnalysis = true };
+            resultHandler.Initialize(new(new BacktestNodePacket(), messaging, api, new BacktestingTransactionHandler(), null));
+
+            var expectedBuiltIns = new[]
+            {
+                "Equity",
+                "Fees",
+                "Holdings",
+                "Net Profit",
+                "Probabilistic Sharpe Ratio",
+                "Return",
+                "Unrealized",
+                "Volume",
+                PerformanceMetrics.CompoundingAnnualReturn,
+                PerformanceMetrics.AnnualStandardDeviation,
+                PerformanceMetrics.SharpeRatio,
+                PerformanceMetrics.Drawdown,
+                PerformanceMetrics.SortinoRatio,
+                PerformanceMetrics.BenchmarkCorrelation
+            };
+
+            try
+            {
+                var algorithm = new AlgorithmStub();
+                algorithm.SetCash(100000);
+                resultHandler.SetAlgorithm(algorithm, 100000);
+
+                // Early run before summary is populated: all 14 built-ins are present with typed zero defaults
+                var emptySummaryStats = resultHandler.PublicGetAlgorithmRuntimeStatistics(new Dictionary<string, string>());
+                CollectionAssert.AreEquivalent(expectedBuiltIns, emptySummaryStats.Keys);
+                Assert.AreEqual("0%", emptySummaryStats[PerformanceMetrics.CompoundingAnnualReturn]);
+                Assert.AreEqual("0", emptySummaryStats[PerformanceMetrics.AnnualStandardDeviation]);
+                Assert.AreEqual("0", emptySummaryStats[PerformanceMetrics.SharpeRatio]);
+                Assert.AreEqual("0%", emptySummaryStats[PerformanceMetrics.Drawdown]);
+                Assert.AreEqual("0", emptySummaryStats[PerformanceMetrics.SortinoRatio]);
+                Assert.AreEqual("0", emptySummaryStats[PerformanceMetrics.BenchmarkCorrelation]);
+                Assert.AreEqual("0%", emptySummaryStats[PerformanceMetrics.ProbabilisticSharpeRatio]);
+
+                // Summary values populate the 6 new backtest KPIs verbatim and override colliding user keys
+                var summary = new Dictionary<string, string>
+                {
+                    { PerformanceMetrics.ProbabilisticSharpeRatio, "67.609%" },
+                    { PerformanceMetrics.CompoundingAnnualReturn, "19.012%" },
+                    { PerformanceMetrics.AnnualStandardDeviation, "0.286" },
+                    { PerformanceMetrics.SharpeRatio, "0.753" },
+                    { PerformanceMetrics.Drawdown, "48.600%" },
+                    { PerformanceMetrics.SortinoRatio, "1.084" },
+                    { PerformanceMetrics.BenchmarkCorrelation, "0.691" }
+                };
+
+                resultHandler.RuntimeStatistic(PerformanceMetrics.SharpeRatio, "user-override");
+                resultHandler.RuntimeStatistic(PerformanceMetrics.BenchmarkCorrelation, "user-corr");
+                resultHandler.RuntimeStatistic(PerformanceMetrics.CompoundingAnnualReturn, "user-cagr");
+                resultHandler.RuntimeStatistic(PerformanceMetrics.Drawdown, "user-dd");
+                resultHandler.RuntimeStatistic("Equity", "user-equity");
+                resultHandler.RuntimeStatistic("Custom Signal", "42");
+
+                var withSummary = resultHandler.PublicGetAlgorithmRuntimeStatistics(summary);
+                Assert.AreEqual(expectedBuiltIns.Length + 1, withSummary.Count);
+                Assert.AreEqual("19.012%", withSummary[PerformanceMetrics.CompoundingAnnualReturn]);
+                Assert.AreEqual("0.286", withSummary[PerformanceMetrics.AnnualStandardDeviation]);
+                Assert.AreEqual("0.753", withSummary[PerformanceMetrics.SharpeRatio]);
+                Assert.AreEqual("48.600%", withSummary[PerformanceMetrics.Drawdown]);
+                Assert.AreEqual("1.084", withSummary[PerformanceMetrics.SortinoRatio]);
+                Assert.AreEqual("0.691", withSummary[PerformanceMetrics.BenchmarkCorrelation]);
+                Assert.AreNotEqual("user-equity", withSummary["Equity"]);
+                Assert.AreEqual("42", withSummary["Custom Signal"]);
+
+                // In-run stream update path carries all 14 built-ins plus custom entries
+                algorithm.SetLocked();
+                Assert.IsTrue(resultHandler.IntermediateResultStored.Wait(TimeSpan.FromSeconds(10)), "Intermediate result was not stored");
+                Assert.AreEqual(expectedBuiltIns.Length + 1, resultHandler.IntermediateResult.Results.RuntimeStatistics.Count);
+                foreach (var key in expectedBuiltIns)
+                {
+                    Assert.IsTrue(resultHandler.IntermediateResult.Results.RuntimeStatistics.ContainsKey(key), $"Missing built-in key {key}");
+                }
+                Assert.AreEqual("42", resultHandler.IntermediateResult.Results.RuntimeStatistics["Custom Signal"]);
+            }
+            finally
+            {
+                resultHandler.Exit();
+            }
+
+            // Final result packet carries all 14 built-ins plus custom entries
+            Assert.IsNotNull(resultHandler.FinalResult);
+            Assert.AreEqual(expectedBuiltIns.Length + 1, resultHandler.FinalResult.Results.RuntimeStatistics.Count);
+            foreach (var key in expectedBuiltIns)
+            {
+                Assert.IsTrue(resultHandler.FinalResult.Results.RuntimeStatistics.ContainsKey(key), $"Missing final built-in key {key}");
+            }
+            Assert.AreEqual("42", resultHandler.FinalResult.Results.RuntimeStatistics["Custom Signal"]);
+        }
+
+        [Test]
+        public void SampleKeepsBenchmarkAndPerformanceAlignedForConcurrentReaders()
+        {
+            using var api = new Api.Api();
+            using var messaging = new QuantConnect.Messaging.Messaging();
+            var resultHandler = new TestableBacktestingResultHandler { DisableResultsAnalysis = true };
+            resultHandler.Initialize(new(new BacktestNodePacket(), messaging, api, new BacktestingTransactionHandler(), null));
+
+            try
+            {
+                var algorithm = new AlgorithmStub();
+                algorithm.SetFinishedWarmingUp();
+                algorithm.SetCash(100000);
+                resultHandler.SetAlgorithm(algorithm, 100000);
+
+                var benchmarkPoints = -1;
+                var performancePoints = -1;
+                Task reader = null;
+                // A reader that takes the chart lock right after the benchmark is sampled, like the streaming update does
+                resultHandler.BeforeSamplePerformance = () =>
+                {
+                    reader = Task.Run(() =>
+                    {
+                        lock (resultHandler.ExposedChartLock)
+                        {
+                            benchmarkPoints = CountPoints(resultHandler, "Benchmark", "Benchmark");
+                            performancePoints = CountPoints(resultHandler, "Strategy Equity", "Return");
+                        }
+                    });
+                    reader.Wait(TimeSpan.FromMilliseconds(200));
+                };
+
+                resultHandler.Sample(new DateTime(2020, 1, 2));
+
+                Assert.IsTrue(reader.Wait(TimeSpan.FromSeconds(10)), "The reader did not get the chart lock");
+                Assert.AreEqual(1, benchmarkPoints, "Benchmark points");
+                Assert.AreEqual(benchmarkPoints, performancePoints, "Performance points");
+            }
+            finally
+            {
+                resultHandler.Exit();
+            }
+        }
+
+        private static int CountPoints(BacktestingResultHandler resultHandler, string chartName, string seriesName)
+        {
+            return resultHandler.Charts.TryGetValue(chartName, out var chart) && chart.Series.TryGetValue(seriesName, out var series)
+                ? series.Values.Count
+                : 0;
+        }
+
         private class TestableBacktestingResultHandler : BacktestingResultHandler
         {
             public decimal ExposedStartingPortfolioValue => StartingPortfolioValue;
             public decimal ExposedDailyPortfolioValue => DailyPortfolioValue;
             public decimal ExposedCumulativeMaxPortfolioValue => CumulativeMaxPortfolioValue;
             public object ExposedChartLock => ChartLock;
+            public Action BeforeSamplePerformance { get; set; }
+
+            public bool DisableResultsAnalysis
+            {
+                get => !RunResultsAnalysis;
+                set => RunResultsAnalysis = !value;
+            }
+
+            public ManualResetEventSlim IntermediateResultStored { get; } = new();
+            public BacktestResultPacket IntermediateResult { get; private set; }
+
+            public SortedDictionary<string, string> PublicGetAlgorithmRuntimeStatistics(Dictionary<string, string> summary)
+                => GetAlgorithmRuntimeStatistics(summary);
 
             // Store the first result, which runs the first in-run analysis, on the first update instead of 5 seconds in
             protected override TimeSpan InitialResultStoreDelay => TimeSpan.Zero;
 
             public ManualResetEventSlim InRunAnalysisRan { get; } = new();
+
+            /// <summary>
+            /// The final result stored when the handler exits
+            /// </summary>
+            public BacktestResultPacket FinalResult { get; private set; }
 
             /// <summary>
             /// The findings of the first in-run analysis run, null when the analysis failed
@@ -662,6 +855,29 @@ namespace QuantConnect.Tests.Engine.Results
                 InRunAnalysisFindings = base.RunInRunResultsAnalysis(completeResult, totalPerformance);
                 InRunAnalysisRan.Set();
                 return InRunAnalysisFindings;
+            }
+
+            protected override void SamplePerformance(DateTime time, decimal value)
+            {
+                BeforeSamplePerformance?.Invoke();
+                base.SamplePerformance(time, value);
+            }
+
+            protected override void StoreResult(Packet packet)
+            {
+                if (packet is BacktestResultPacket result)
+                {
+                    if (ExitTriggered)
+                    {
+                        FinalResult = result;
+                    }
+                    else if (IntermediateResult == null)
+                    {
+                        IntermediateResult = result;
+                        IntermediateResultStored.Set();
+                    }
+                }
+                base.StoreResult(packet);
             }
         }
     }

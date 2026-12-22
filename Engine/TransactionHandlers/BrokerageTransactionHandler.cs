@@ -68,8 +68,15 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
         // this value is used for determining how confident we are in our cash balance update
         private long _lastFillTimeTicks;
 
+        /// <summary>
+        /// Maximum length of an order event message, longer ones are truncated
+        /// </summary>
+        public const int MaxOrderEventMessageLength = 1000;
+
         private const int MaxCashSyncAttempts = 5;
         private int _failedCashSyncAttempts;
+
+        private readonly OrderLatencyTracker _orderLatencyTracker = new();
 
         /// <summary>
         /// Runs order requests on worker threads that pull from a single shared queue, keeping each order's
@@ -346,7 +353,7 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
                 var message = GetShortableErrorMessage(request.Symbol, request.Quantity);
                 if (_algorithm.LiveMode)
                 {
-                    // in live mode we send a warning but we wont block the order being sent to the brokerage
+                    // in live mode we send a warning but we won't block the order being sent to the brokerage
                     _algorithm.Debug($"Warning: {message}");
                 }
                 else
@@ -741,6 +748,7 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
             }
 
             _signalExport.Flush(CurrentTimeUtc);
+            _orderLatencyTracker.Report(CurrentTimeUtc);
 
             // check if the brokerage should perform cash sync now
             if (!_algorithm.IsWarmingUp && _brokerage.ShouldPerformCashSync(CurrentTimeUtc))
@@ -748,6 +756,7 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
                 // only perform cash syncs if we haven't had a fill for at least 10 seconds
                 if (TimeSinceLastFill > TimeSpan.FromSeconds(10))
                 {
+                    SyncOptionHoldings();
                     if (!_brokerage.PerformCashSync(_algorithm, CurrentTimeUtc, () => TimeSinceLastFill))
                     {
                         if (++_failedCashSyncAttempts >= MaxCashSyncAttempts)
@@ -774,10 +783,8 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
             var lowestOrderIdToKeep = max - maxOrdersToKeep;
             foreach (var item in _completeOrders.Where(x => x.Key <= lowestOrderIdToKeep))
             {
-                Order value;
-                OrderTicket ticket;
-                _completeOrders.TryRemove(item.Key, out value);
-                _completeOrderTickets.TryRemove(item.Key, out ticket);
+                _completeOrders.TryRemove(item.Key, out _);
+                _completeOrderTickets.TryRemove(item.Key, out _);
             }
 
             Log.Debug($"BrokerageTransactionHandler.ProcessSynchronousEvents(): New order count {_completeOrders.Count}. Exit");
@@ -834,6 +841,8 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
             // Dispose drains the queued requests (CompleteAdding) and waits for the threads before stopping;
             // past its deadline the requests still queued are invalidated instead of processed
             _threadPool.DisposeSafely();
+            // report what's left without waiting for its minute to be over
+            _orderLatencyTracker.Report(DateTime.MaxValue);
         }
 
         /// <summary>
@@ -988,7 +997,14 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
             var error = string.Empty;
             try
             {
-                orderPlaced = orders.All(o => _brokerage.PlaceOrder(o));
+                orderPlaced = orders.All(o =>
+                {
+                    if (_algorithm.LiveMode)
+                    {
+                        _orderLatencyTracker.OnOrderPlaced(o, CurrentTimeUtc);
+                    }
+                    return _brokerage.PlaceOrder(o);
+                });
             }
             catch (Exception err)
             {
@@ -1265,6 +1281,12 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
 
         private void HandleOrderEvents(List<OrderEvent> orderEvents)
         {
+            if (_algorithm.LiveMode)
+            {
+                // before taking the lock, which a slow OnOrderEvent can hold
+                _orderLatencyTracker.OnOrderEvents(orderEvents, CurrentTimeUtc);
+            }
+
             lock (_lockHandleOrderEvent)
             {
                 // Get orders and tickets
@@ -1295,6 +1317,10 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
                     // but the order event symbol is the underlying security, not the option contract.
                     orders.Add(new OpenOrderState(order, ticket, security != null && security.Symbol == orderEvent.Symbol ? security : _algorithm.Securities[orderEvent.Symbol]));
                     orderEvent.Ticket = ticket;
+                    orderEvent.OrderType = order.Type;
+                    orderEvent.GroupId = order.GroupId;
+                    orderEvent.Tag = order.Tag;
+                    orderEvent.Message = orderEvent.Message?.Truncate(MaxOrderEventMessageLength);
                 }
 
                 var fillsToProcess = new List<OrderEvent>(orderEvents.Count);
@@ -1309,7 +1335,7 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
 
                     _cancelPendingOrders.UpdateOrRemove(order.Id, orderEvent.Status);
                     // set the status of our order object based on the fill event except if the order status is filled/cancelled and the event is invalid
-                    // in live trading it can happen that we submit an update which get's rejected by the brokerage because the order is already filled
+                    // in live trading it can happen that we submit an update which gets rejected by the brokerage because the order is already filled
                     // so we don't want the invalid update event to set the order status to invalid if it's already filled
                     if (order.Status != OrderStatus.Filled && order.Status != OrderStatus.Canceled || orderEvent.Status != OrderStatus.Invalid)
                     {
@@ -1727,6 +1753,76 @@ namespace QuantConnect.Lean.Engine.TransactionHandlers
                     // Process this order event
                     HandleOrderEvent(fill);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Syncs the option holdings with the brokerage once a day, with the cash sync, for the brokerages that report
+        /// nothing when a contract expires or is assigned
+        /// </summary>
+        private void SyncOptionHoldings()
+        {
+            if (_brokerage is Brokerage { HoldingsSyncEnabled: false })
+            {
+                return;
+            }
+
+            try
+            {
+                var brokerageHoldings = default(Dictionary<Symbol, decimal>);
+                foreach (var security in _algorithm.Securities.Values)
+                {
+                    if (!security.Invested || !security.Symbol.SecurityType.IsOption())
+                    {
+                        continue;
+                    }
+
+                    if (brokerageHoldings == null)
+                    {
+                        Log.Trace("BrokerageTransactionHandler.SyncOptionHoldings(): Start syncing option holdings...");
+                        brokerageHoldings = [];
+                        foreach (var holding in _brokerage.GetAccountHoldings())
+                        {
+                            if (holding.Symbol.SecurityType.IsOption())
+                            {
+                                brokerageHoldings.Add(holding.Symbol, holding.Quantity);
+                            }
+                        }
+                    }
+
+                    var position = 0m;
+                    if (!OptionSymbol.IsOptionContractExpired(security.Symbol, CurrentTimeUtc))
+                    {
+                        brokerageHoldings.TryGetValue(security.Symbol, out position);
+                    }
+
+                    if (position != security.Holdings.Quantity)
+                    {
+                        var underlying = (security as Option).Underlying;
+                        if (underlying.Price == 0)
+                        {
+                            var lastKnownPrice = _algorithm.GetLastKnownPrice(underlying.Symbol);
+                            underlying.SetMarketPrice(lastKnownPrice);
+                            if (underlying.Price == 0)
+                            {
+                                Log.Error($"BrokerageTransactionHandler.SyncOptionHoldings(): no price for {underlying.Symbol.Value}, {security.Symbol.Value} not synced.");
+                                continue;
+                            }
+                        }
+
+                        Log.Trace($"BrokerageTransactionHandler.SyncOptionHoldings(): syncing option holding: Symbol: {security.Symbol.Value}, Holdings: {security.Holdings.Quantity}, Position: {position}");
+                        HandleOptionNotification(new OptionNotificationEventArgs(security.Symbol, position));
+                    }
+                }
+
+                if (brokerageHoldings != null)
+                {
+                    Log.Trace($"BrokerageTransactionHandler.SyncOptionHoldings(): Brokerage option holdings count {brokerageHoldings.Count}. Exit");
+                }
+            }
+            catch (Exception err)
+            {
+                Log.Error(err, "BrokerageTransactionHandler.SyncOptionHoldings(): failed to sync the option holdings.");
             }
         }
 
