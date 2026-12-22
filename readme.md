@@ -1,3 +1,10 @@
+## Fork 同步记录 · 2026-12-22
+
+- 同步前的 Fork 提交为 [`22404ea28b8d3f3c9eb74d6ed9f0444426f8e417`](https://github.com/QuantConnect/Lean/commit/22404ea28b8d3f3c9eb74d6ed9f0444426f8e417)。
+- 本次更新区间内未确认可用的稳定版本标签，保留同步前的提交作为回溯点。
+
+----
+
 <picture >
   <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/f3581da5-1983-4f6c-af5a-55c79b37913a">
   <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/0f8022d5-952d-418c-9011-2644830137d2">
